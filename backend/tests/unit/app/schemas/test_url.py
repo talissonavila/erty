@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from pydantic import ValidationError
@@ -197,3 +197,125 @@ def test_url_list_response_accepts_empty_list() -> None:
     )
 
     assert schema.urls == []
+
+
+def test_url_create_accepts_future_expiration() -> None:
+    """Tests if URLCreate accepts future expiration in expires_at."""
+    expires_at = datetime.now(UTC) + timedelta(days=1)
+
+    schema = URLCreate(
+        original_url="https://example.com",
+        expires_at=expires_at,
+    )
+
+    assert schema.expires_at == expires_at
+
+
+def test_url_create_rejects_past_expiration() -> None:
+    """Tests if URLCreate rejects past expiration in expires_at."""
+    expires_at = datetime.now(UTC) - timedelta(days=1)
+
+    with pytest.raises(ValidationError):
+        URLCreate(
+            original_url="https://example.com",
+            expires_at=expires_at,
+        )
+
+
+def test_url_create_rejects_expiration_without_timezone() -> None:
+    """Tests if URLCreate rejects expiration without timezone in expires_at."""
+    expires_at = datetime.now() + timedelta(days=1)
+
+    with pytest.raises(ValidationError):
+        URLCreate(
+            original_url="https://example.com",
+            expires_at=expires_at,
+        )
+
+
+def test_url_update_accepts_future_expiration() -> None:
+    """Tests if URLUpdate accepts future expiration in expires_at."""
+    expires_at = datetime.now(UTC) + timedelta(days=1)
+
+    schema = URLUpdate(expires_at=expires_at)
+
+    assert schema.expires_at == expires_at
+
+
+def test_url_update_rejects_past_expiration() -> None:
+    """Tests if URLUpdate rejects past expiration in expires_at."""
+    expires_at = datetime.now(UTC) - timedelta(days=1)
+
+    with pytest.raises(ValidationError):
+        URLUpdate(expires_at=expires_at)
+
+
+def test_url_update_accepts_none_expiration() -> None:
+    """Tests if URLUpdate accepts expiration as None in expires_at."""
+    schema = URLUpdate(expires_at=None)
+
+    assert schema.expires_at is None
+
+
+@pytest.mark.parametrize(
+    ("alias", "expected"),
+    [
+        ("my-alias", "my-alias"),
+        ("MyAlias123", "myalias123"),
+        ("my_alias", "my_alias"),
+        ("abc", "abc"),
+    ],
+)
+def test_url_create_accepts_valid_custom_alias(
+    alias: str,
+    expected: str,
+) -> None:
+    """Tests if URLCreate accepts valid custom alias.
+
+    Args:
+        alias (str): A custom alias.
+        expected (str): The expected alias created. Case insensitive.
+    """
+    payload = URLCreate(
+        original_url="https://example.com",
+        custom_alias=alias,
+    )
+
+    assert payload.custom_alias == expected
+
+
+@pytest.mark.parametrize(
+    "alias",
+    [
+        "ab",
+        "a" * 33,
+        "my alias",
+        "my.alias",
+        "auth",
+        "urls",
+        "docs",
+        "redoc",
+        "openapi.json",
+    ],
+)
+def test_url_create_rejects_invalid_custom_alias(alias: str) -> None:
+    """Tests if URLCreate rejects invalid custom aliases.
+
+    Args:
+        alias (str): A custom alias..
+    """
+    with pytest.raises(ValidationError):
+        URLCreate(
+            original_url="https://example.com",
+            custom_alias=alias,
+        )
+
+
+def test_url_create_returns_none_to_none_alias() -> None:
+    """Tests if URLCreate returns None to alias as None."""
+    payload = URLCreate(
+        original_url="https://example.com",
+        custom_alias=None,
+    )
+
+    assert payload.custom_alias is None

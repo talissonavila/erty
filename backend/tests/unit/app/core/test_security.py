@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+from typing import TypedDict, cast
 
 import jwt
 import pytest
@@ -12,6 +13,20 @@ from app.core.settings import settings
 from app.models.user import User
 
 MINUTE_IN_SECONDS = 60
+
+
+class AccessTokenPayload(TypedDict):
+    """Represent the expected payload structure of a JWT access token.
+
+    Attributes:
+        sub (str): Subject of the token, representing the user's ID.
+        iat (int): Unix timestamp indicating when the token was issued.
+        exp (int): Unix timestamp indicating when the token expires.
+    """
+
+    sub: str
+    iat: int
+    exp: int
 
 
 @pytest.fixture
@@ -28,17 +43,19 @@ def hashed_password(plain_password: str) -> str:
 
 
 @pytest.fixture
-def token_payload(access_token: str) -> dict[str, object]:
+def token_payload(access_token: str) -> AccessTokenPayload:
     """Returns the payload from token decode.
 
     Args:
         access_token (str): The JWT access token encoded.
     """
-    return jwt.decode(
+    payload = jwt.decode(
         access_token,
         settings.jwt_secret_key.get_secret_value(),
         algorithms=[settings.jwt_algorithm],
+        options={"require": ["sub", "iat", "exp"]},
     )
+    return cast(AccessTokenPayload, payload)
 
 
 @pytest.fixture
@@ -133,13 +150,13 @@ def test_create_access_token_generates_a_valid_token(access_token: str) -> None:
 
 
 def test_create_access_token_has_correct_payload(
-    token_payload: dict[str, object],
+    token_payload: AccessTokenPayload,
     user: User,
 ) -> None:
     """Tests if create_access_token function has correct payload.
 
     Ags:
-        token_payload (dict[str, object]): The decode token payload.
+        token_payload (AccessTokenPayload): The decode token payload.
         user (User): A user stored in test database.
     """
 
@@ -150,12 +167,12 @@ def test_create_access_token_has_correct_payload(
 
 
 def test_create_access_token_has_correct_expire_date(
-    token_payload: dict[str, object],
+    token_payload: AccessTokenPayload,
 ) -> None:
     """Tests if create_access_token function has correct expiring date.
 
     Ags:
-        token_payload (dict[str, object]): The decode token payload.
+        token_payload (AccessTokenPayload): The decode token payload.
     """
 
     assert (
@@ -165,13 +182,13 @@ def test_create_access_token_has_correct_expire_date(
 
 
 def test_create_access_token_decodes_token_correctly(
-    token_payload: dict[str, object],
+    token_payload: AccessTokenPayload,
     user: User,
 ) -> None:
     """Tests if create_access_token function decode token correctly.
 
     Ags:
-        token_payload (dict[str, object]): The decode token payload.
+        token_payload (AccessTokenPayload): The decode token payload.
         user (User): A user stored in test database.
     """
     datetime_now = datetime.now(UTC)

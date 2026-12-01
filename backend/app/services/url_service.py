@@ -3,9 +3,23 @@ import string
 from datetime import UTC, datetime
 from typing import TypedDict
 
-from app.core.constants import DEFAULT_URL_LIMIT_VALUE, DEFAULT_URL_OFFSET_VALUE
+from app.core.constants import (
+    DEFAULT_URL_LIMIT_VALUE,
+    DEFAULT_URL_OFFSET_VALUE,
+    FREE_ACTIVE_URL_LIMIT,
+    FREE_TOTAL_URL_LIMIT,
+)
 from app.models.url import URL
+from app.models.user import User
 from app.repositories.url_repository import URLRepository, URLShortCodeConflictError
+
+
+class URLLimitExceededError(Exception):
+    """Raised when a user exceeds the URL limits of their plan."""
+
+
+class CustomAliasNotAllowedError(Exception):
+    """Raised when a user without premium plan tries to use a custom alias."""
 
 
 class URLCodeGenerationError(Exception):
@@ -38,7 +52,7 @@ class URLService:
 
     CODE_LENGTH = 8
     MAX_ATTEMPTS = 5
-    CODE_CHARACTERS = string.ascii_letters + string.digits
+    CODE_CHARACTERS = string.ascii_lowercase + string.digits
 
     def __init__(self, repository: URLRepository) -> None:
         """Initialize the service with a URL repository.
@@ -54,32 +68,62 @@ class URLService:
             secrets.choice(self.CODE_CHARACTERS) for _ in range(self.CODE_LENGTH)
         )
 
-    def create_url(self, original_url: str, user_id: int) -> URL:
+    def create_url(
+        self,
+        original_url: str,
+        user: User,
+        expires_at: datetime | None = None,
+        custom_alias: str | None = None,
+    ) -> URL:
         """Create and persist a shortened URL.
 
         Args:
             original_url (str): Original URL to be shortened.
-            user_id (int): User that is creating the shortened URL.
+            user (User): User that is creating the shortened URL.
+            expires_at (datetime | None = None): Optional expiration date.
+            custom_alias (str | None): A optional custom alias available only for
+            premium users. Defaults to None.
 
         Returns:
             The persisted URL model.
 
         Raises:
+            CustomAliasNotAllowedError: Raised when custom alias is not None and
+            user is not premium.
             URLCodeGenerationError: Raised when can't generate short code.
             URLShortCodeConflictError: If a short code violates its unique constraints.
         """
+        if custom_alias is not None and user.plan != "premium":
+            raise CustomAliasNotAllowedError(
+                "Custom aliases are only available for premium users."
+            )
+
+        self._validate_creation_limits(user)
+
+        if custom_alias is not None:
+            short_code = custom_alias.lower()
+
+            if self.repository.get_by_short_code(short_code) is not None:
+                raise URLShortCodeConflictError("The short code already exists.")
+            url = URL(
+                original_url=original_url,
+                short_code=short_code,
+                user_id=user.id,
+                expires_at=expires_at,
+            )
+            return self.repository.create(url)
+
         for _ in range(self.MAX_ATTEMPTS):
             short_code = self._generate_short_code()
 
-            existing_url = self.repository.get_by_short_code(short_code)
-
-            if existing_url is not None:
+            if self.repository.get_by_short_code(short_code) is not None:
                 continue
 
             url = URL(
                 original_url=original_url,
                 short_code=short_code,
-                user_id=user_id,
+                user_id=user.id,
+                expires_at=expires_at,
             )
             try:
                 return self.repository.create(url)
@@ -97,6 +141,7 @@ class URLService:
             str | None: Original URL if it exists, is active and has not expired.
             None, otherwise.
         """
+        short_code = short_code.lower()
         url = self.repository.get_by_short_code(short_code)
 
         if url is None or not url.is_active:
@@ -177,6 +222,28 @@ class URLService:
         """
         url = self.get_url(url_id=url_id, user_id=user_id)
 
+        if user_id and updates and url.user.plan != "premium":
+            now = datetime.now(UTC)
+
+            will_be_active = updates.get("is_active", url.is_active)
+            will_expire_at = updates.get("expires_at", url.expires_at)
+
+            will_count_as_active = will_be_active and (
+                will_expire_at is None or will_expire_at > now
+            )
+
+            currently_counts_as_active = url.is_active and (
+                url.expires_at is None or url.expires_at > now
+            )
+
+            if will_count_as_active and not currently_counts_as_active:
+                active_urls = self.repository.count_active_by_user_id(user_id)
+
+                if active_urls >= FREE_ACTIVE_URL_LIMIT:
+                    raise URLLimitExceededError(
+                        "Free users can have up to 20 active URLs."
+                    )
+
         for field, value in updates.items():
             setattr(url, field, value)
 
@@ -195,3 +262,22 @@ class URLService:
         """
         url = self.get_url(url_id=url_id, user_id=user_id)
         self.repository.delete(url=url)
+
+    def _validate_creation_limits(self, user: User) -> None:
+        """Validate URL creation limits according to the user's plan.
+
+        Args:
+            user (User): The current user.
+        """
+        if user.plan == "premium":
+            return
+
+        total_urls = self.repository.count_total_by_user_id(user.id)
+
+        if total_urls >= FREE_TOTAL_URL_LIMIT:
+            raise URLLimitExceededError("Free users can create up to 30 URLs.")
+
+        active_urls = self.repository.count_active_by_user_id(user.id)
+
+        if active_urls >= FREE_ACTIVE_URL_LIMIT:
+            raise URLLimitExceededError("Free users can have up to 20 active URLs.")
