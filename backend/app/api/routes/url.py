@@ -7,7 +7,7 @@ from app.api.dependencies.auth import get_current_user
 from app.core.constants import DEFAULT_URL_LIMIT_VALUE, DEFAULT_URL_OFFSET_VALUE
 from app.db.session import get_db
 from app.models.user import User
-from app.repositories.url_repository import URLRepository
+from app.repositories.url_repository import URLRepository, URLShortCodeConflictError
 from app.schemas.url import (
     URLCreate,
     URLListResponse,
@@ -15,6 +15,7 @@ from app.schemas.url import (
     URLUpdate,
 )
 from app.services.url_service import (
+    CustomAliasNotAllowedError,
     URLCodeGenerationError,
     URLNotFoundError,
     URLService,
@@ -65,13 +66,25 @@ def create_url(
     try:
         url = service.create_url(
             original_url=str(payload.original_url),
-            user_id=current_user.id,
+            user=current_user,
+            expires_at=payload.expires_at,
+            custom_alias=payload.custom_alias,
         )
         return URLResponse.model_validate(url)
+    except CustomAliasNotAllowedError as error:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(error),
+        ) from error
     except URLCodeGenerationError as error:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Unable to generate a unique short code.",
+        ) from error
+    except URLShortCodeConflictError as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This short code is already in use.",
         ) from error
 
 

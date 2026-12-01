@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 from unittest.mock import create_autospec
 
@@ -10,7 +11,10 @@ from app.api.routes.url import get_url_service
 from app.main import app
 from app.models.url import URL
 from app.models.user import User
-from app.services.url_service import URLCodeGenerationError, URLService
+from app.services.url_service import (
+    URLCodeGenerationError,
+    URLService,
+)
 
 
 def test_create_url_returns_201(
@@ -134,7 +138,7 @@ def test_list_urls_returns_only_authenticated_user_urls(
     db_session: Session,
     user: User,
     another_user: User,
-    url_factory: Callable[[], URL],
+    url_factory: Callable[[User], URL],
     access_token: str,
 ) -> None:
     """Return only URLs belonging to the authenticated user.
@@ -144,7 +148,7 @@ def test_list_urls_returns_only_authenticated_user_urls(
         db_session (Session): Fixture instance for database.
         user (User): A user stored in test database.
         another_user (User): Another user stored in test database.
-        url_factory (Callable[[], URL]): Factory that creates a URL instance for
+        url_factory (Callable[[User], URL]): Factory that creates a URL instance for
         testing.
         access_token (str): Access token to be validated.
     """
@@ -172,7 +176,7 @@ def test_list_urls_supports_pagination(
     client_with_db: TestClient,
     db_session: Session,
     user: User,
-    url_factory: Callable[[], URL],
+    url_factory: Callable[[User], URL],
     access_token: str,
 ) -> None:
     """Return URLs according to the requested pagination.
@@ -181,7 +185,7 @@ def test_list_urls_supports_pagination(
         client_with_db (TestClient): The test client configured with the test database.
         db_session (Session): Fixture instance for database.
         user (User): A user stored in test database.
-        url_factory (Callable[[], URL]): Factory that creates a URL instance for
+        url_factory (Callable[[User], URL]): Factory that creates a URL instance for
         testing.
         access_token (str): Access token to be validated.
     """
@@ -594,3 +598,349 @@ def test_delete_url_requires_authentication(
     response = client_with_db.delete("/urls/1")
 
     assert response.status_code == HTTPStatus.UNAUTHORIZED
+
+
+def test_create_url_with_future_expiration(
+    client_with_db: TestClient,
+    access_token: str,
+) -> None:
+    """Create a URL with a future expiration date.
+
+    Args:
+        client_with_db (TestClient): The test client configured with the test database.
+        access_token (str): Access token to be validated.
+    """
+    expires_at = datetime.now(UTC) + timedelta(days=1)
+    headers = {"Authorization": f"Bearer {access_token}"}
+
+    response = client_with_db.post(
+        "/urls",
+        json={
+            "original_url": "https://example.com",
+            "expires_at": expires_at.isoformat(),
+        },
+        headers=headers,
+    )
+
+    assert response.status_code == HTTPStatus.CREATED
+    assert response.json()["expires_at"] is not None
+
+
+def test_create_url_returns_422_for_past_expiration(
+    client_with_db: TestClient,
+    access_token: str,
+) -> None:
+    """Reject URL creation with a past expiration date.
+
+    Args:
+    client_with_db (TestClient): The test client configured with the test database.
+    access_token (str): Access token to be validated.
+    """
+    expires_at = datetime.now(UTC) - timedelta(days=1)
+    headers = {"Authorization": f"Bearer {access_token}"}
+
+    response = client_with_db.post(
+        "/urls",
+        json={
+            "original_url": "https://example.com",
+            "expires_at": expires_at.isoformat(),
+        },
+        headers=headers,
+    )
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+
+
+def test_update_url_with_future_expiration(
+    client_with_db: TestClient,
+    db_session: Session,
+    user: User,
+    url_factory: Callable[[User], URL],
+    access_token: str,
+) -> None:
+    """Allow setting a future expiration date.
+
+    Args:
+        client_with_db (TestClient): The test client configured with the test database.
+        db_session (Session): Fixture instance for database.
+        user (User): A user stored in test database.
+        url_factory (Callable[[], URL]): Factory that creates a URL instance for
+        testing.
+        access_token (str): Access token to be validated.
+    """
+    url = url_factory(user)
+    db_session.add(url)
+    db_session.commit()
+
+    expires_at = datetime.now(UTC) + timedelta(days=1)
+    headers = {"Authorization": f"Bearer {access_token}"}
+
+    response = client_with_db.patch(
+        f"/urls/{url.id}",
+        json={"expires_at": expires_at.isoformat()},
+        headers=headers,
+    )
+
+    assert response.status_code == HTTPStatus.OK
+    assert response.json()["expires_at"] is not None
+
+
+def test_update_url_returns_422_for_past_expiration(
+    client_with_db: TestClient,
+    db_session: Session,
+    user: User,
+    url_factory: Callable[[User], URL],
+    access_token: str,
+) -> None:
+    """Reject setting a past expiration date.
+
+    Args:
+        client_with_db (TestClient): The test client configured with the test database.
+        db_session (Session): Fixture instance for database.
+        user (User): A user stored in test database.
+        url_factory (Callable[[], URL]): Factory that creates a URL instance for
+        testing.
+        access_token (str): Access token to be validated.
+    """
+    url = url_factory(user)
+    db_session.add(url)
+    db_session.commit()
+
+    expires_at = datetime.now(UTC) - timedelta(days=1)
+    headers = {"Authorization": f"Bearer {access_token}"}
+
+    response = client_with_db.patch(
+        f"/urls/{url.id}",
+        json={"expires_at": expires_at.isoformat()},
+        headers=headers,
+    )
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+
+
+def test_redirect_url_returns_307_for_valid_url(
+    client_with_db: TestClient,
+    db_session: Session,
+    user: User,
+    url_factory: Callable[[User], URL],
+) -> None:
+    """Redirect to the original URL when the short URL is valid.
+
+    Args:
+        client_with_db (TestClient): The test client configured with the test database.
+        db_session (Session): Fixture instance for database.
+        user (User): A user stored in test database.
+        url_factory (Callable[[], URL]): Factory that creates a URL instance for
+        testing.
+    """
+    url = url_factory(user)
+    db_session.add(url)
+    db_session.commit()
+
+    response = client_with_db.get(
+        f"/{url.short_code}",
+        follow_redirects=False,
+    )
+
+    assert response.status_code == HTTPStatus.TEMPORARY_REDIRECT
+    assert response.headers["location"] == url.original_url
+
+
+def test_redirect_url_returns_404_for_nonexistent_code(
+    client_with_db: TestClient,
+) -> None:
+    """Return 404 when the short code does not exist.
+
+    Args:
+        client_with_db (TestClient): The test client configured with the test database.
+    """
+    response = client_with_db.get("/nonexistent", follow_redirects=False)
+
+    assert response.status_code == HTTPStatus.NOT_FOUND
+    assert response.json() == {"detail": "Short URL not found."}
+
+
+def test_redirect_url_returns_404_for_expired_url(
+    client_with_db: TestClient,
+    db_session: Session,
+    user: User,
+    url_factory: Callable[[User], URL],
+) -> None:
+    """Do not redirect when the URL has expired.
+
+    Args:
+        client_with_db (TestClient): The test client configured with the test database.
+        db_session (Session): Fixture instance for database.
+        user (User): A user stored in test database.
+        url_factory (Callable[[], URL]): Factory that creates a URL instance for
+        testing.
+    """
+    url = url_factory(user)
+    url.expires_at = datetime.now(UTC) - timedelta(days=1)
+
+    db_session.add(url)
+    db_session.commit()
+
+    response = client_with_db.get(
+        f"/{url.short_code}",
+        follow_redirects=False,
+    )
+
+    assert response.status_code == HTTPStatus.NOT_FOUND
+
+
+def test_redirect_url_returns_404_for_inactive_url(
+    client_with_db: TestClient,
+    db_session: Session,
+    user: User,
+    url_factory: Callable[[User], URL],
+) -> None:
+    """Do not redirect when the URL is inactive.
+
+    Args:
+        client_with_db (TestClient): The test client configured with the test database.
+        db_session (Session): Fixture instance for database.
+        user (User): A user stored in test database.
+        url_factory (Callable[[], URL]): Factory that creates a URL instance for
+        testing.
+    """
+    url = url_factory(user)
+    url.is_active = False
+
+    db_session.add(url)
+    db_session.commit()
+
+    response = client_with_db.get(
+        f"/{url.short_code}",
+        follow_redirects=False,
+    )
+
+    assert response.status_code == HTTPStatus.NOT_FOUND
+
+
+def test_redirect_url_returns_307_for_url_without_expiration(
+    client_with_db: TestClient,
+    db_session: Session,
+    user: User,
+    url_factory: Callable[[User], URL],
+) -> None:
+    """Redirect when the URL does not have an expiration date.
+
+    Args:
+        client_with_db (TestClient): The test client configured with the test database.
+        db_session (Session): Fixture instance for database.
+        user (User): A user stored in test database.
+        url_factory (Callable[[], URL]): Factory that creates a URL instance for
+        testing.
+    """
+    url = url_factory(user)
+    url.expires_at = None
+
+    db_session.add(url)
+    db_session.commit()
+
+    response = client_with_db.get(
+        f"/{url.short_code}",
+        follow_redirects=False,
+    )
+
+    assert response.status_code == HTTPStatus.TEMPORARY_REDIRECT
+    assert response.headers["location"] == url.original_url
+
+
+def test_create_url_with_custom_alias_returns_403_for_free_user(
+    client_with_db: TestClient,
+    access_token: str,
+) -> None:
+    """Reject custom aliases for free users.
+
+    Args:
+        client_with_db (TestClient): The test client configured with the test database.
+        access_token (str): Access token to be validated.
+    """
+    headers = {"Authorization": f"Bearer {access_token}"}
+
+    response = client_with_db.post(
+        "/urls",
+        json={
+            "original_url": "https://example.com",
+            "custom_alias": "my-alias",
+        },
+        headers=headers,
+    )
+
+    assert response.status_code == HTTPStatus.FORBIDDEN
+    assert response.json() == {
+        "detail": "Custom aliases are only available for premium users."
+    }
+
+
+def test_create_url_with_custom_alias_returns_201_for_premium_user(
+    client_with_db: TestClient,
+    db_session: Session,
+    user: User,
+    access_token: str,
+) -> None:
+    """Allow premium users to create URLs with custom aliases.
+
+    Args:
+        client_with_db (TestClient): The test client configured with the test database.
+        db_session (Session): Fixture instance for database.
+        user (User): A user stored in test database.
+        access_token (str): Access token to be validated.
+    """
+    user.plan = "premium"
+    db_session.flush()
+
+    headers = {"Authorization": f"Bearer {access_token}"}
+
+    response = client_with_db.post(
+        "/urls",
+        json={
+            "original_url": "https://example.com",
+            "custom_alias": "My-Alias",
+        },
+        headers=headers,
+    )
+
+    assert response.status_code == HTTPStatus.CREATED
+    assert response.json()["short_code"] == "my-alias"
+
+
+def test_create_url_with_duplicate_custom_alias_returns_409(
+    client_with_db: TestClient,
+    db_session: Session,
+    user: User,
+    access_token: str,
+) -> None:
+    """Return 409 when a premium user reuses a custom alias.
+
+    Args:
+        client_with_db (TestClient): The test client configured with the test database.
+        db_session (Session): Fixture instance for database.
+        user (User): A user stored in test database.
+        access_token (str): Access token to be validated.
+    """
+    user.plan = "premium"
+    db_session.flush()
+
+    headers = {"Authorization": f"Bearer {access_token}"}
+    payload = {
+        "original_url": "https://example.com",
+        "custom_alias": "my-alias",
+    }
+
+    first_response = client_with_db.post(
+        "/urls",
+        json=payload,
+        headers=headers,
+    )
+    second_response = client_with_db.post(
+        "/urls",
+        json=payload,
+        headers=headers,
+    )
+
+    assert first_response.status_code == HTTPStatus.CREATED
+    assert second_response.status_code == HTTPStatus.CONFLICT
+    assert second_response.json() == {"detail": "This short code is already in use."}

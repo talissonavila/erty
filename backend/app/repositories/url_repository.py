@@ -1,5 +1,7 @@
+from datetime import UTC, datetime
+
 from psycopg.errors import UniqueViolation
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -129,3 +131,41 @@ class URLRepository:
         self.session.add(url)
         self.session.flush()
         return url
+
+    def count_total_by_user_id(self, user_id: int) -> int:
+        """Count all URLs beloging to a user, regarless of their status.
+
+        Args:
+            user_id (int): ID of the user.
+
+        Returns:
+            int: The amount of URLs that belongs to the user.
+        """
+        statement = select(func.count()).select_from(URL).where(URL.user_id == user_id)
+        return self.session.scalar(statement) or 0
+
+    def count_active_by_user_id(self, user_id: int) -> int:
+        """Count active URLs that have not expired.
+
+        Args:
+            user_id (int): ID of the user.
+
+        Returns:
+            int: The amount of not expired active URLs that belongs to user.
+        """
+        now = datetime.now(UTC)
+
+        statement = (
+            select(func.count())
+            .select_from(URL)
+            .where(
+                URL.user_id == user_id,
+                URL.is_active.is_(True),
+                or_(
+                    URL.expires_at.is_(None),
+                    URL.expires_at > now,
+                ),
+            )
+        )
+
+        return self.session.scalar(statement) or 0

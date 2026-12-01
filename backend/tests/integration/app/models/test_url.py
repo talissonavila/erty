@@ -14,8 +14,8 @@ def test_url_can_be_persisted(
     """Ensure a URL can be persisted and retrieved from the database.
 
     Args:
-        db_session (Session): TODO.
-        user (User): TODO.
+        db_session (Session): Fixture instance for database.
+        user (User): A user stored in test database.
     """
     input = {
         "original_url": "https://www.python.org/",
@@ -48,8 +48,8 @@ def test_short_code_must_be_unique(
     """Ensure duplicate short codes are rejected by the database.
 
     Args:
-        db_session (Session): TODO.
-        user (User): TODO.
+        db_session (Session): Fixture instance for database.
+        user (User): A user stored in test database.
     """
     input1 = {
         "original_url": "https://www.python.org/",
@@ -90,8 +90,8 @@ def test_database_applies_url_default_values(
     """Ensure PostgreSQL applies default values when inserting a URL.
 
     Args:
-        db_session (Session): TODO.
-        user (User): TODO.
+        db_session (Session): Fixture instance for database.
+        user (User): A user stored in test database.
     """
     result = db_session.execute(
         text(

@@ -44,6 +44,13 @@ class User(Base):
         nullable=False,
     )
 
+    plan: Mapped[str] = mapped_column(
+        String(20),
+        default="free",
+        server_default="free",
+        nullable=False,
+    )
+
     urls: Mapped[list["URL"]] = relationship(
         back_populates="user",
         cascade="all, delete-orphan",

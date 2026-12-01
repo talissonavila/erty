@@ -1,22 +1,21 @@
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
 from app.core.security import decode_access_token
 from app.models.user import User
-from app.repositories.user_repository import UserRepository
 from app.services.auth_service import AuthService, InvalidCredentialsError
 
 
 def test_authenticate_raises_error_when_user_not_found(
-    service: AuthService, repository: UserRepository, mock_user: User, password: str
+    service: AuthService, repository: MagicMock, mock_user: User, password: str
 ):
     """Tests if authenticate method raises InvalidCredentialsError with proper message
     when user is not found.
 
     Args:
         service (AuthService): A AuthService with a mocked repository.
-        repository (UserRepository): A mocked UserRepository instance.
+        repository (MagicMock): A mocked UserRepository instance.
         mock_user (User): A mocked user. Used to get user email.
         password (str): A plain password.
     """
@@ -113,6 +112,15 @@ def test_authenticate_returns_token_with_user_id_as_subject(
 
     payload = decode_access_token(access_token)
 
+    assert payload is not None
+
     assert all(key in payload for key in ["sub", "iat", "exp"])
     assert payload["sub"] == str(mock_user.id)
-    assert payload["exp"] > payload["iat"]
+
+    issued_at = payload["iat"]
+    expires_at = payload["exp"]
+
+    assert isinstance(issued_at, (int, float))
+    assert isinstance(expires_at, (int, float))
+
+    assert expires_at > issued_at

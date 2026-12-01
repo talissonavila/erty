@@ -1,7 +1,7 @@
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import cast
-from unittest.mock import create_autospec
+from unittest.mock import MagicMock, create_autospec
 
 import pytest
 
@@ -9,11 +9,14 @@ from app.models.url import URL
 from app.models.user import User
 from app.repositories.url_repository import URLRepository, URLShortCodeConflictError
 from app.services.url_service import (
+    CustomAliasNotAllowedError,
     URLCodeGenerationError,
+    URLLimitExceededError,
     URLNotFoundError,
     URLService,
     URLUpdateData,
 )
+from backend.app.core.constants import FREE_ACTIVE_URL_LIMIT, FREE_TOTAL_URL_LIMIT
 
 ORIGINAL_URL = "https://www.python.org/"
 SHORT_CODE = "abc12345"
@@ -21,22 +24,29 @@ NEW_SHORT_CODE = "def67890"
 
 
 @pytest.fixture
-def repository() -> URLRepository:
+def repository() -> MagicMock:
     """Returns a mocked URLRepository instance."""
-    return cast(
-        URLRepository,
-        create_autospec(URLRepository, instance=True, spec_set=True),
+    repository = cast(
+        MagicMock,
+        create_autospec(
+            URLRepository,
+            instance=True,
+            spec_set=True,
+        ),
     )
+    repository.count_total_by_user_id.return_value = 0
+    repository.count_active_by_user_id.return_value = 0
+    return repository
 
 
 @pytest.fixture
-def service(repository: URLRepository) -> URLService:
+def service(repository: MagicMock) -> URLService:
     """Returns a URLService with a mocked repository.
 
     Args:
-        repository (URLRepository): The mocked URLRepository instance.
+        repository (MagicMock): The mocked URLRepository instance.
     """
-    return URLService(repository)
+    return URLService(repository=cast(URLRepository, repository))
 
 
 @pytest.fixture
@@ -150,16 +160,16 @@ def test_generate_short_code_returns_valid_code(service: URLService) -> None:
 
 def test_create_url_persists_url(
     service: URLService,
-    repository: URLRepository,
-    short_code_generator: short_code_generator,
+    repository: MagicMock,
+    short_code_generator: Callable[[list[str]], None],
     user: User,
 ) -> None:
     """Tests whether a unique short code is generated and the URL is persisted.
 
     Args:
         service (URLService): The URLService instance.
-        repository (URLRepository): The mocked URLRepository instance.
-        short_code_generator (short_code_generator): Function used to configure
+        repository (MagicMock): The mocked URLRepository instance.
+        short_code_generator (Callable[[list[str]], None]): Function used to configure
         the generated short codes.
         user (User): A user stored in test database.
     """
@@ -173,7 +183,7 @@ def test_create_url_persists_url(
     )
     repository.create.return_value = expected_url
 
-    result = service.create_url("https://example.com", user.id)
+    result = service.create_url("https://example.com", user)
 
     assert result is expected_url
     repository.get_by_short_code.assert_called_once_with(SHORT_CODE)
@@ -187,7 +197,7 @@ def test_create_url_persists_url(
 
 def test_create_url_retries_when_code_already_exists(
     service: URLService,
-    repository: URLRepository,
+    repository: MagicMock,
     url_factory: Callable[..., URL],
     short_code_generator: Callable[[list[str]], None],
     user: User,
@@ -196,7 +206,7 @@ def test_create_url_retries_when_code_already_exists(
 
     Args:
         service (URLService): The URLService instance.
-        repository (URLRepository): The mocked URLRepository instance.
+        repository (MagicMock): The mocked URLRepository instance.
         url_factory (Callable[..., URL]): Factory used to create URL instances.
         short_code_generator (Callable[[list[str]], None]): Function used to configure
         the generated short codes.
@@ -213,7 +223,7 @@ def test_create_url_retries_when_code_already_exists(
     )
     repository.create.return_value = expected_url
 
-    result = service.create_url("https://example.com", user.id)
+    result = service.create_url("https://example.com", user)
 
     assert result is expected_url
     assert repository.get_by_short_code.call_count == 2
@@ -226,7 +236,7 @@ def test_create_url_retries_when_code_already_exists(
 
 def test_create_url_raises_error_after_max_attempts(
     service: URLService,
-    repository: URLRepository,
+    repository: MagicMock,
     url_factory: Callable[..., URL],
     short_code_generator: Callable[[list[str]], None],
     user: User,
@@ -235,7 +245,7 @@ def test_create_url_raises_error_after_max_attempts(
 
     Args:
         service (URLService): The URLService instance.
-        repository (URLRepository): The mocked URLRepository instance.
+        repository (MagicMock): The mocked URLRepository instance.
         url_factory (Callable[..., URL]): Factory used to create URL instances.
         short_code_generator (Callable[[list[str]], None]): Function used to configure
         the generated short codes.
@@ -247,7 +257,7 @@ def test_create_url_raises_error_after_max_attempts(
     short_code_generator(["taken123"] * URLService.MAX_ATTEMPTS)
 
     with pytest.raises(URLCodeGenerationError):
-        service.create_url("https://example.com", user.id)
+        service.create_url("https://example.com", user)
 
     assert repository.get_by_short_code.call_count == URLService.MAX_ATTEMPTS
     repository.create.assert_not_called()
@@ -255,7 +265,7 @@ def test_create_url_raises_error_after_max_attempts(
 
 def test_create_url_retries_after_concurrent_collision(
     service: URLService,
-    repository: URLRepository,
+    repository: MagicMock,
     short_code_generator: Callable[[list[str]], None],
     user: User,
 ) -> None:
@@ -263,7 +273,7 @@ def test_create_url_retries_after_concurrent_collision(
 
     Args:
         service (URLService): The URLService instance.
-        repository (URLRepository): The mocked URLRepository instance.
+        repository (MagicMock): The mocked URLRepository instance.
         short_code_generator (Callable[[list[str]], None]): Function used to configure
         the generated short codes.
         user (User): A user stored in test database.
@@ -282,7 +292,7 @@ def test_create_url_retries_after_concurrent_collision(
         expected_url,
     ]
 
-    result = service.create_url("https://example.com", user.id)
+    result = service.create_url("https://example.com", user)
 
     assert result is expected_url
     assert repository.get_by_short_code.call_count == 2
@@ -290,14 +300,14 @@ def test_create_url_retries_after_concurrent_collision(
 
 
 def test_get_original_url_returns_url_when_active_and_not_expired(
-    repository: URLRepository,
+    repository: MagicMock,
     service: URLService,
     url: URL,
 ) -> None:
     """Returns the original URL when it is active and has no expiration date.
 
     Args:
-        repository (URLRepository): The mocked URLRepository instance.
+        repository (MagicMock): The mocked URLRepository instance.
         service (URLService): The URLService instance.
         url (URL): The active URL instance without an expiration date.
     """
@@ -311,13 +321,13 @@ def test_get_original_url_returns_url_when_active_and_not_expired(
 
 def test_get_original_url_returns_none_when_url_does_not_exist(
     service: URLService,
-    repository: URLRepository,
+    repository: MagicMock,
 ) -> None:
     """Returns None when no URL matches the provided short code.
 
     Args:
         service (URLService): The URLService instance.
-        repository (URLRepository): The mocked URLRepository instance.
+        repository (MagicMock): The mocked URLRepository instance.
     """
     repository.get_by_short_code.return_value = None
 
@@ -328,14 +338,14 @@ def test_get_original_url_returns_none_when_url_does_not_exist(
 
 
 def test_get_original_url_returns_none_when_url_is_inactive(
-    repository: URLRepository,
+    repository: MagicMock,
     service: URLService,
     url_factory: Callable[..., URL],
 ) -> None:
     """Returns None when the URL exists but is inactive.
 
     Args:
-        repository (URLRepository): The mocked URLRepository instance.
+        repository (MagicMock): The mocked URLRepository instance.
         service (URLService): The URLService instance.
         url_factory (Callable[..., URL]): Factory used to create URL instances.
     """
@@ -349,14 +359,14 @@ def test_get_original_url_returns_none_when_url_is_inactive(
 
 
 def test_get_original_url_returns_none_when_url_is_expired(
-    repository: URLRepository,
+    repository: MagicMock,
     service: URLService,
     expired_url: URL,
 ) -> None:
     """Returns None when the URL has already expired.
 
     Args:
-        repository (URLRepository): The mocked URLRepository instance.
+        repository (MagicMock): The mocked URLRepository instance.
         service (URLService): The URLService instance.
         expired_url (URL): Fixture that returns an expired URL.
     """
@@ -369,12 +379,12 @@ def test_get_original_url_returns_none_when_url_is_expired(
 
 
 def test_get_original_url_returns_url_when_expiration_is_in_future(
-    repository: URLRepository, service: URLService, future_expiration_url: URL
+    repository: MagicMock, service: URLService, future_expiration_url: URL
 ) -> None:
     """Returns the original URL when its expiration date is in the future.
 
     Args:
-        repository (URLRepository): The mocked URLRepository instance.
+        repository (MagicMock): The mocked URLRepository instance.
         serivce (URLService): The URLService instance.
         future_expiration_url (URL): Fixture that returns a URL with a future
         expiration date.
@@ -389,7 +399,7 @@ def test_get_original_url_returns_url_when_expiration_is_in_future(
 
 def test_list_urls(
     service: URLService,
-    repository: URLRepository,
+    repository: MagicMock,
     user: User,
     url: URL,
 ) -> None:
@@ -397,7 +407,7 @@ def test_list_urls(
 
     Args:
         serivce (URLService): The URLService instance.
-        repository (URLRepository): The mocked URLRepository instance.
+        repository (MagicMock): The mocked URLRepository instance.
         user (User): A user stored in test database.
         url (URL): The active URL instance without an expiration date.
     """
@@ -415,7 +425,7 @@ def test_list_urls(
 
 def test_list_urls_with_pagination(
     service: URLService,
-    repository: URLRepository,
+    repository: MagicMock,
     user: User,
     url: URL,
 ) -> None:
@@ -423,7 +433,7 @@ def test_list_urls_with_pagination(
 
     Args:
         serivce (URLService): The URLService instance.
-        repository (URLRepository): The mocked URLRepository instance.
+        repository (MagicMock): The mocked URLRepository instance.
         user (User): A user stored in test database.
         url (URL): The active URL instance without an expiration date.
     """
@@ -443,7 +453,7 @@ def test_list_urls_with_pagination(
 
 def test_get_url(
     service: URLService,
-    repository: URLRepository,
+    repository: MagicMock,
     user: User,
     url: URL,
 ) -> None:
@@ -451,7 +461,7 @@ def test_get_url(
 
     Args:
         serivce (URLService): The URLService instance.
-        repository (URLRepository): The mocked URLRepository instance.
+        repository (MagicMock): The mocked URLRepository instance.
         user (User): A user stored in test database.
         url (URL): The active URL instance without an expiration date.
     """
@@ -468,14 +478,14 @@ def test_get_url(
 
 def test_get_url_raises_error_when_url_does_not_exist(
     service: URLService,
-    repository: URLRepository,
+    repository: MagicMock,
     user: User,
 ) -> None:
     """Tests if get_url raises URLNotFoundError when the URL does not exist.
 
     Args:
         serivce (URLService): The URLService instance.
-        repository (URLRepository): The mocked URLRepository instance.
+        repository (MagicMock): The mocked URLRepository instance.
         user (User): A user stored in test database.
     """
     repository.get_by_id_and_user_id.return_value = None
@@ -486,14 +496,14 @@ def test_get_url_raises_error_when_url_does_not_exist(
 
 def test_get_url_raises_error_for_another_user(
     service: URLService,
-    repository: URLRepository,
+    repository: MagicMock,
     user: User,
 ) -> None:
     """Tests if get_url raises URLNotFoundError when the URL belongs to another user.
 
     Args:
         serivce (URLService): The URLService instance.
-        repository (URLRepository): The mocked URLRepository instance.
+        repository (MagicMock): The mocked URLRepository instance.
         user (User): A user stored in test database.
     """
     repository.get_by_id_and_user_id.return_value = None
@@ -506,7 +516,7 @@ def test_get_url_raises_error_for_another_user(
 
 def test_update_url(
     service: URLService,
-    repository: URLRepository,
+    repository: MagicMock,
     user: User,
     url: URL,
 ) -> None:
@@ -514,12 +524,13 @@ def test_update_url(
 
     Args:
         serivce (URLService): The URLService instance.
-        repository (URLRepository): The mocked URLRepository instance.
+        repository (MagicMock): The mocked URLRepository instance.
         user (User): A user stored in test database.
         url (URL): The active URL instance without an expiration date.
     """
     repository.get_by_id_and_user_id.return_value = url
     repository.update.return_value = url
+    url.user = user
 
     updates: URLUpdateData = {
         "original_url": "https://example.com",
@@ -540,7 +551,7 @@ def test_update_url(
 
 def test_update_url_can_remove_expiration(
     service: URLService,
-    repository: URLRepository,
+    repository: MagicMock,
     user: User,
     url_factory: Callable[..., URL],
 ) -> None:
@@ -548,12 +559,13 @@ def test_update_url_can_remove_expiration(
 
     Args:
         serivce (URLService): The URLService instance.
-        repository (URLRepository): The mocked URLRepository instance.
+        repository (MagicMock): The mocked URLRepository instance.
         user (User): A user stored in test database.
         url_factory (Callable[..., URL]): Factory used to create URL instances.
     """
     existing_expiration = datetime.now(UTC) + timedelta(days=1)
     url = url_factory(expires_at=existing_expiration)
+    url.user = user
 
     repository.get_by_id_and_user_id.return_value = url
     repository.update.return_value = url
@@ -570,7 +582,7 @@ def test_update_url_can_remove_expiration(
 
 def test_update_url_raises_error_for_another_user(
     service: URLService,
-    repository: URLRepository,
+    repository: MagicMock,
     user: User,
 ) -> None:
     """Tests if update_url raises URLNotFoundError when a user try to update a URL
@@ -578,7 +590,7 @@ def test_update_url_raises_error_for_another_user(
 
     Args:
         serivce (URLService): The URLService instance.
-        repository (URLRepository): The mocked URLRepository instance.
+        repository (MagicMock): The mocked URLRepository instance.
         user (User): A user stored in test database.
     """
     repository.get_by_id_and_user_id.return_value = None
@@ -595,7 +607,7 @@ def test_update_url_raises_error_for_another_user(
 
 def test_delete_url(
     service: URLService,
-    repository: URLRepository,
+    repository: MagicMock,
     user: User,
     url: URL,
 ) -> None:
@@ -603,7 +615,7 @@ def test_delete_url(
 
     Args:
         serivce (URLService): The URLService instance.
-        repository (URLRepository): The mocked URLRepository instance.
+        repository (MagicMock): The mocked URLRepository instance.
         user (User): A user stored in test database.
         url (URL): The active URL instance without an expiration date.
     """
@@ -620,7 +632,7 @@ def test_delete_url(
 
 def test_delete_url_raises_error_for_another_user(
     service: URLService,
-    repository: URLRepository,
+    repository: MagicMock,
     user: User,
 ) -> None:
     """Tests if delete_url raises URLNotFoundError when a user try to delete a URL
@@ -628,7 +640,7 @@ def test_delete_url_raises_error_for_another_user(
 
     Args:
         serivce (URLService): The URLService instance.
-        repository (URLRepository): The mocked URLRepository instance.
+        repository (MagicMock): The mocked URLRepository instance.
         user (User): A user stored in test database.
     """
     repository.get_by_id_and_user_id.return_value = None
@@ -637,3 +649,193 @@ def test_delete_url_raises_error_for_another_user(
         service.delete_url(url_id=1, user_id=user.id)
 
     repository.delete.assert_not_called()
+
+
+def test_get_original_url_normalizes_short_code_to_lowercase(
+    service: URLService,
+    repository: MagicMock,
+) -> None:
+    """Normalize uppercase short codes before querying the repository.
+
+    Args:
+        serivce (URLService): The URLService instance.
+        repository (MagicMock): The mocked URLRepository instance.
+    """
+    repository.get_by_short_code.return_value = URL(
+        original_url="https://example.com",
+        short_code="market",
+        user_id=1,
+        is_active=True,
+    )
+
+    result = service.get_original_url("MARKET")
+
+    assert result == "https://example.com"
+    repository.get_by_short_code.assert_called_once_with("market")
+
+
+def test_create_url_raises_conflict_for_existing_custom_alias(
+    service: URLService,
+    repository: MagicMock,
+    user: User,
+) -> None:
+    """Raise a conflict when the custom alias already exists.
+
+    Args:
+        serivce (URLService): The URLService instance.
+        repository (MagicMock): The mocked URLRepository instance.
+        user (User): A user stored in test database.
+    """
+    user.plan = "premium"
+
+    existing_url = URL(
+        original_url="https://another.com",
+        short_code="my-alias",
+        user_id=user.id,
+    )
+    repository.get_by_short_code.return_value = existing_url
+
+    with pytest.raises(URLShortCodeConflictError):
+        service.create_url(
+            "https://example.com",
+            user,
+            custom_alias="my-alias",
+        )
+
+    repository.create.assert_not_called()
+
+
+def test_create_url_with_custom_alias_for_premium_users(
+    service: URLService,
+    repository: MagicMock,
+    user: User,
+) -> None:
+    """Allow premium users to create URL with custom aliases.
+
+    Args:
+        serivce (URLService): The URLService instance.
+        repository (MagicMock): The mocked URLRepository instance.
+        user (User): A user stored in test database.
+    """
+    user.plan = "premium"
+    repository.get_by_short_code.return_value = None
+
+    expected_url = URL(
+        original_url=ORIGINAL_URL,
+        short_code="my-alias",
+        user_id=user.id,
+    )
+    repository.create.return_value = expected_url
+
+    result = service.create_url(
+        original_url=ORIGINAL_URL,
+        user=user,
+        custom_alias="My-alias",
+    )
+
+    assert result is expected_url
+    repository.get_by_short_code.assert_called_once_with("my-alias")
+    repository.create.assert_called_once()
+
+    persisted_url = cast(URL, repository.create.call_args.args[0])
+    assert persisted_url.short_code == "my-alias"
+
+
+def test_create_url_rejects_custom_alias_for_free_user(
+    service: URLService,
+    repository: MagicMock,
+    user: User,
+) -> None:
+    """Reject custom aliases for free users.
+
+    Args:
+        serivce (URLService): The URLService instance.
+        repository (MagicMock): The mocked URLRepository instance.
+        user (User): A user stored in test database.
+    """
+    user.plan = "free"
+
+    with pytest.raises(CustomAliasNotAllowedError):
+        service.create_url(
+            "https://example.com",
+            user,
+            custom_alias="my-alias",
+        )
+
+    repository.get_by_short_code.assert_not_called()
+    repository.create.assert_not_called()
+
+
+def test_update_url_raises_error_when_active_limit_is_reached(
+    service: URLService,
+    repository: MagicMock,
+    user: User,
+    url_factory: Callable[..., URL],
+) -> None:
+    """Tests whether URL reactivation is blocked when the active limit is reached.
+
+    Args:
+        serivce (URLService): The URLService instance.
+        repository (MagicMock): The mocked URLRepositor instance.
+        user (User): A user stored in test database.
+        url_factory (Callable[..., URL]): Factory used to create URL instances.
+    """
+    user.plan = "free"
+    url = url_factory(is_active=False)
+    url.user = user
+
+    repository.get_by_id_and_user_id.return_value = url
+    repository.count_active_by_user_id.return_value = FREE_ACTIVE_URL_LIMIT
+
+    with pytest.raises(URLLimitExceededError):
+        service.update_url(
+            url_id=1,
+            user_id=user.id,
+            updates={"is_active": True},
+        )
+
+    repository.update.assert_not_called()
+
+
+def test_create_url_raises_error_when_total_limit_is_reached(
+    service: URLService,
+    repository: MagicMock,
+    user: User,
+) -> None:
+    """Tests whether URL creation is blocked when the total limit is reached.
+
+    Args:
+        serivce (URLService): The URLService instance.
+        repository (MagicMock): The mocked URLRepositor instance.
+        user (User): A user stored in test database.
+    """
+    user.plan = "free"
+    repository.count_total_by_user_id.return_value = FREE_TOTAL_URL_LIMIT
+
+    with pytest.raises(URLLimitExceededError):
+        service.create_url("https://example.com", user)
+
+    repository.count_active_by_user_id.assert_not_called()
+    repository.create.assert_not_called()
+
+
+def test_create_url_raises_error_when_active_limit_is_reached(
+    service: URLService,
+    repository: MagicMock,
+    user: User,
+) -> None:
+    """Tests whether URL creation is blocked when the active limit is reached.
+
+    Args:
+        serivce (URLService): The URLService instance.
+        repository (MagicMock): The mocked URLRepositor instance.
+        user (User): A user stored in test database.
+    """
+    user.plan = "free"
+    repository.count_total_by_user_id.return_value = 10
+    repository.count_active_by_user_id.return_value = FREE_ACTIVE_URL_LIMIT
+
+    with pytest.raises(URLLimitExceededError):
+        service.create_url("https://example.com", user)
+
+    repository.create.assert_not_called()

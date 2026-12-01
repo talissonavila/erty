@@ -12,7 +12,7 @@ from app.models.user import User
 def test_redirects_to_original_url(
     client_with_db: TestClient,
     db_session: Session,
-    url_factory: Callable[[], URL],
+    url_factory: Callable[[User], URL],
     user: User,
 ) -> None:
     """Test that an existing short URL redirects to its original URL.
@@ -20,7 +20,8 @@ def test_redirects_to_original_url(
     Args:
         client_with_db: Test client configured with the test database.
         db_session: Database session used to persist the URL.
-        url_factory: Factory that creates a URL instance for testing.
+        url_factory (Callable[[User], URL]): Factory that creates a URL instance for
+        testing.
         user (User): A user stored in test database.
     """
     url = url_factory(user)
@@ -57,15 +58,16 @@ def test_returns_404_when_short_code_does_not_exist(
 def test_returns_404_when_url_is_inactive(
     client_with_db: TestClient,
     db_session: Session,
-    url_factory: Callable[[], URL],
+    url_factory: Callable[[User], URL],
     user: User,
 ) -> None:
     """Test that an inactive URL cannot be accessed.
 
     Args:
-        client_with_db: Test client configured with the test database.
-        db_session: Database session used to persist the URL.
-        url_factory: Factory that creates a URL instance for testing.
+        client_with_db (TestClient): Test client configured with the test database.
+        db_session (Session): Database session used to persist the URL.
+        url_factory (Callable[[User], URL]): Factory that creates a URL instance for
+        testing.
         user (User): A user stored in test database.
     """
     url = url_factory(user)
@@ -85,15 +87,16 @@ def test_returns_404_when_url_is_inactive(
 def test_returns_404_when_url_is_expired(
     client_with_db: TestClient,
     db_session: Session,
-    url_factory: Callable[[], URL],
+    url_factory: Callable[[User], URL],
     user: User,
 ) -> None:
     """Test that an expired URL cannot be accessed.
 
     Args:
-        client_with_db: Test client configured with the test database.
-        db_session: Database session used to persist the URL.
-        url_factory: Factory that creates a URL instance for testing.
+        client_with_db (TestClient): Test client configured with the test database.
+        db_session (Session): Database session used to persist the URL.
+        url_factory (Callable[[User], URL]): Factory that creates a URL instance for
+        testing.
         user (User): A user stored in test database.
     """
     url = url_factory(user)
@@ -113,16 +116,17 @@ def test_returns_404_when_url_is_expired(
 def test_redirects_when_url_has_future_expiration(
     client_with_db: TestClient,
     db_session: Session,
-    url_factory: Callable[[], URL],
+    url_factory: Callable[[User], URL],
     user: User,
 ) -> None:
     """Allows redirect when the URL has not expired.
 
     Args:
-    client_with_db (TestClient): Test client configured with the test database.
-    db_session (Session): Database session used to persist the URL.
-    url_factory (Callable[[], URL]): Factory that creates a URL instance for testing.
-    user (User): A user stored in test database.
+        client_with_db (TestClient): Test client configured with the test database.
+        db_session (Session): Database session used to persist the URL.
+        url_factory (Callable[[User], URL]): Factory that creates a URL instance for
+        testing.
+        user (User): A user stored in test database.
     """
     url = url_factory(user)
     url.expires_at = datetime.now(UTC) + timedelta(days=1)

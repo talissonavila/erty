@@ -1,4 +1,5 @@
 from collections.abc import Generator
+from typing import cast
 from unittest.mock import Mock, create_autospec, patch
 
 import pytest
@@ -28,7 +29,14 @@ def mock_decode_access_token() -> Generator[Mock, None, None]:
 @pytest.fixture
 def mock_session() -> Session:
     """Provide a mocked SQLAlchemy Session instance."""
-    return create_autospec(Session, instance=True, spec_set=True)
+    return cast(
+        Session,
+        create_autospec(
+            Session,
+            instance=True,
+            spec_set=True,
+        ),
+    )
 
 
 def test_get_current_user_returns_user_to_decoded_token(

@@ -1,6 +1,7 @@
+import string
 from collections.abc import Callable, Generator
 from typing import cast
-from unittest.mock import create_autospec
+from unittest.mock import MagicMock, create_autospec
 
 import pytest
 from faker import Faker
@@ -49,11 +50,11 @@ def db_dependency() -> Generator[Session, None, None]:
 
 
 @pytest.fixture
-def url_factory() -> Callable[[], URL]:
+def url_factory() -> Callable[[User], URL]:
     """Provide a factory for generating fake URL instances.
 
     Returns:
-        build_url (Callable[[], URL]): Fake instance of URL.
+        Callable[[User], URL]: Fake instance of URL.
     """
     fake = Faker()
 
@@ -61,7 +62,10 @@ def url_factory() -> Callable[[], URL]:
         return URL(
             user_id=user.id,
             original_url=fake.url(),
-            short_code=fake.unique.bothify(text="????????"),
+            short_code=fake.unique.lexify(
+                text="????????",
+                letters=string.ascii_lowercase,
+            ),
         )
 
     return build_url
@@ -139,22 +143,26 @@ def another_user(db_session: Session, password: str) -> User:
 
 
 @pytest.fixture
-def repository() -> UserRepository:
+def repository() -> MagicMock:
     """Returns a mocked UserRepository instance."""
     return cast(
-        UserRepository,
-        create_autospec(UserRepository, instance=True, spec_set=True),
+        MagicMock,
+        create_autospec(
+            UserRepository,
+            instance=True,
+            spec_set=True,
+        ),
     )
 
 
 @pytest.fixture
-def service(repository: UserRepository) -> AuthService:
+def service(repository: MagicMock) -> AuthService:
     """Returns a AuthService with a mocked repository.
 
     Args:
-        repository (UserRepository): The mocked UserRepository instance.
+        repository (MagicMock): The mocked UserRepository instance.
     """
-    return AuthService(repository)
+    return AuthService(repository=cast(UserRepository, repository))
 
 
 @pytest.fixture
@@ -175,14 +183,14 @@ def mock_user(password: str) -> User:
 @pytest.fixture
 def authenticated_service(
     service: AuthService,
-    repository: UserRepository,
+    repository: MagicMock,
     mock_user: User,
 ) -> AuthService:
     """Returns an AuthService configured with a valid user.
 
     Args:
         service (AuthService): A AuthService with a mocked repository.
-        repository (UserRepository): A mocked UserRepository instance.
+        repository (MagicMock): A mocked UserRepository instance.
         mock_user (User): A mocked user.
     """
     repository.get_by_email.return_value = mock_user
