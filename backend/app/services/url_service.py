@@ -148,6 +148,8 @@ class URLService:
             return None
 
         if url.expires_at is not None and url.expires_at <= datetime.now(UTC):
+            url.is_active = False
+            self.repository.update(url)
             return None
 
         return url.original_url

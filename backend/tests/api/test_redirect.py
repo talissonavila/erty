@@ -110,7 +110,10 @@ def test_returns_404_when_url_is_expired(
         follow_redirects=False,
     )
 
+    db_session.refresh(url)
+
     assert response.status_code == HTTPStatus.NOT_FOUND
+    assert url.is_active is False
 
 
 def test_redirects_when_url_has_future_expiration(
