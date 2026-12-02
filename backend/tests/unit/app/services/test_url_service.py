@@ -839,3 +839,78 @@ def test_create_url_raises_error_when_active_limit_is_reached(
         service.create_url("https://example.com", user)
 
     repository.create.assert_not_called()
+
+
+def test_get_original_url_deactivates_expired_url(
+    service: URLService,
+    repository: MagicMock,
+    url_factory: Callable[..., URL],
+) -> None:
+    """Tests whether expired URLs are automatically deactivated.
+
+    Args:
+        serivce (URLService): The URLService instance.
+        repository (MagicMock): The mocked URLRepository instance.
+        url_factory (Callable[..., URL]): Factory used to create URL instances.
+    """
+    expired_url = url_factory(
+        short_code="expired123",
+        is_active=True,
+        expires_at=datetime.now(UTC) - timedelta(days=1),
+    )
+    repository.get_by_short_code.return_value = expired_url
+
+    result = service.get_original_url("expired123")
+
+    assert result is None
+    assert expired_url.is_active is False
+    repository.update.assert_called_once_with(expired_url)
+
+
+def test_get_original_url_returns_original_url_when_valid(
+    service: URLService,
+    repository: MagicMock,
+    url_factory: Callable[..., URL],
+) -> None:
+    """Tests whether a valid URL returns its original URL.
+
+    Args:
+        serivce (URLService): The URLService instance.
+        repository (MagicMock): The mocked URLRepository instance.
+        url_factory (Callable[..., URL]): Factory used to create URL instances.
+    """
+    valid_url = url_factory(
+        short_code="valid123",
+        is_active=True,
+        expires_at=datetime.now(UTC) + timedelta(days=1),
+    )
+    repository.get_by_short_code.return_value = valid_url
+
+    result = service.get_original_url("valid123")
+
+    assert result == valid_url.original_url
+    repository.update.assert_not_called()
+
+
+def test_get_original_url_returns_none_when_inactive(
+    service: URLService,
+    repository: MagicMock,
+    url_factory: Callable[..., URL],
+) -> None:
+    """Tests whether an inactive URL returns None.
+
+    Args:
+        serivce (URLService): The URLService instance.
+        repository (MagicMock): The mocked URLRepository instance.
+        url_factory (Callable[..., URL]): Factory used to create URL instances.
+    """
+    inactive_url = url_factory(
+        short_code="inactive123",
+        is_active=False,
+    )
+    repository.get_by_short_code.return_value = inactive_url
+
+    result = service.get_original_url("inactive123")
+
+    assert result is None
+    repository.update.assert_not_called()

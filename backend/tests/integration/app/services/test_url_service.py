@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy.orm import Session
@@ -116,3 +117,33 @@ def test_create_url_raises_conflict_for_duplicate_custom_alias(
             user,
             custom_alias="my-alias",
         )
+
+
+def test_get_original_url_deactivates_expired_url_in_database(
+    db_session: Session,
+    url_factory: Callable[[User], URL],
+    user: User,
+) -> None:
+    """Ensure expired URLs are automatically deactivated in PostgreSQL.
+
+    Args:
+        db_session (Session): Fixture instance for database.
+        url_factory (Callable[[User], URL]): Factory that creates a URL instance for
+        testing.
+        user (User): A user stored in test database.
+    """
+    repository = URLRepository(db_session)
+    service = URLService(repository)
+
+    url = url_factory(user)
+    url.expires_at = datetime.now(UTC) - timedelta(days=1)
+
+    db_session.add(url)
+    db_session.flush()
+
+    original_url = service.get_original_url(url.short_code)
+
+    db_session.refresh(url)
+
+    assert original_url is None
+    assert url.is_active is False
