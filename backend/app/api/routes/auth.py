@@ -5,8 +5,8 @@ from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
-from app.repositories.user_repository import UserRepository
-from app.schemas.auth import AuthResponse
+from app.repositories.user_repository import UserEmailConflictError, UserRepository
+from app.schemas.auth import AuthResponse, UserRegisterRequest, UserRegisterResponse
 from app.services.auth_service import AuthService, InvalidCredentialsError
 
 router = APIRouter(prefix="/auth", tags=["authentication"])
@@ -54,4 +54,44 @@ def login(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=error.message,
+        ) from error
+
+
+@router.post(
+    "/register",
+    response_model=UserRegisterResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def register(
+    user_data: UserRegisterRequest,
+    service: Annotated[AuthService, Depends(get_auth_service)],
+) -> UserRegisterResponse:
+    """Register a new user.
+
+    Args:
+        user_data (UserRegisterRequest): Registration data.
+        service (Annotated[AuthService, Depends(get_auth_service)]): Handle business
+        logic for users.
+
+    Returns:
+        UserRegisterResponse: Public user information.
+
+    Raises:
+        HTTPException: Raised when the email already exists.
+    """
+    try:
+        user = service.register(
+            email=str(user_data.email),
+            password=user_data.password.get_secret_value(),
+        )
+        return UserRegisterResponse(
+            id=user.id,
+            email=user.email,
+            plan=user.plan,
+            is_active=user.is_active,
+        )
+
+    except UserEmailConflictError as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=error.args[0]
         ) from error

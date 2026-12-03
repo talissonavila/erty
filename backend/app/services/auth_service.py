@@ -1,4 +1,4 @@
-from app.core.security import create_access_token, verify_password
+from app.core.security import create_access_token, get_password_hash, verify_password
 from app.models.user import User
 from app.repositories.user_repository import UserRepository
 
@@ -59,3 +59,22 @@ class AuthService:
         ):
             raise InvalidCredentialsError("User credentials invalid.")
         return create_access_token(str(user.id))
+
+    def register(self, email: str, password: str) -> User:
+        """Register a new user.
+
+        Args:
+            email (str): User email.
+            password (str): Plain text password.
+
+        Returns:
+            User: Created user.
+        """
+        hashed_password = get_password_hash(password)
+
+        user = User(
+            email=email,
+            hashed_password=hashed_password,
+        )
+
+        return self.repository.create_user(user)
