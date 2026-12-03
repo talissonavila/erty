@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 from app.models.user import User
 
 LOGIN_URL = "/auth/login"
+REGISTER_URL = "/auth/register"
 
 
 def test_login_url_returns_200(
@@ -96,3 +97,69 @@ def test_login_with_inactive_user_returns_401(
     )
 
     assert response.status_code == HTTPStatus.UNAUTHORIZED
+
+
+def test_register_user_returns_201(client_with_db: TestClient) -> None:
+    """Ensure user registration returns 201 and public user data.
+
+    Args:
+        client_with_db (TestClient): A test client connected to the test database.
+    """
+    response = client_with_db.post(
+        REGISTER_URL,
+        json={
+            "email": "newuser@example.com",
+            "password": "strongpassword",
+        },
+    )
+
+    assert response.status_code == HTTPStatus.CREATED
+
+    data = response.json()
+
+    assert data["id"]
+    assert data["email"] == "newuser@example.com"
+    assert data["plan"] == "free"
+    assert data["is_active"] is True
+    assert "password" not in data
+    assert "hashed_password" not in data
+
+
+def test_register_user_with_existing_email_returns_409(
+    client_with_db: TestClient,
+    user: User,
+) -> None:
+    """Ensure registration rejects an email that already exists.
+
+    Args:
+        client_with_db (TestClient): A test client connected to the test database.
+        user (User): A user stored in test database.
+    """
+    response = client_with_db.post(
+        REGISTER_URL,
+        json={
+            "email": user.email,
+            "password": "strongpassword",
+        },
+    )
+
+    assert response.status_code == HTTPStatus.CONFLICT
+
+
+def test_register_user_with_invalid_password_returns_422(
+    client_with_db: TestClient,
+) -> None:
+    """Ensure registration rejects passwords shorter than the minimum.
+
+    Args:
+        client_with_db (TestClient): A test client connected to the test database.
+    """
+    response = client_with_db.post(
+        REGISTER_URL,
+        json={
+            "email": "newuser@example.com",
+            "password": "short",
+        },
+    )
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY

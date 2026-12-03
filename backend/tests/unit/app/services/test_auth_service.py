@@ -2,8 +2,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from app.core.security import decode_access_token
+from app.core.security import decode_access_token, verify_password
 from app.models.user import User
+from app.repositories.user_repository import UserEmailConflictError
 from app.services.auth_service import AuthService, InvalidCredentialsError
 
 
@@ -124,3 +125,72 @@ def test_authenticate_returns_token_with_user_id_as_subject(
     assert isinstance(expires_at, (int, float))
 
     assert expires_at > issued_at
+
+
+def test_register_creates_user(
+    service: AuthService,
+    repository: MagicMock,
+    mock_user: User,
+    password: str,
+):
+    """Ensure register creates a user with the provided email.
+
+    Args:
+        service (AuthService): A AuthService with a mocked repository.
+        repository (MagicMock): A mocked UserRepository instance.
+        mock_user (User): A mocked user.
+        password (str): A plain password.
+    """
+    repository.create_user.return_value = mock_user
+
+    user = service.register(email=mock_user.email, password=password)
+
+    assert user == mock_user
+    repository.create_user.assert_called_once()
+
+
+def test_register_hashes_password(
+    service: AuthService,
+    repository: MagicMock,
+    mock_user: User,
+    password: str,
+):
+    """Ensure register stores a hashed password instead of plain text.
+
+    Args:
+        service (AuthService): A AuthService with a mocked repository.
+        repository (MagicMock): A mocked UserRepository instance.
+        mock_user (User): A mocked user.
+        password (str): A plain password.
+    """
+    repository.create_user.return_value = mock_user
+
+    service.register(email=mock_user.email, password=password)
+
+    created_user = repository.create_user.call_args.args[0]
+
+    assert created_user.hashed_password != password
+    assert verify_password(password, created_user.hashed_password)
+
+
+def test_register_raises_error_when_email_already_exists(
+    service: AuthService,
+    repository: MagicMock,
+    password: str,
+):
+    """Ensure register propagates email conflict errors.
+
+    Args:
+        service (AuthService): A AuthService with a mocked repository.
+        repository (MagicMock): A mocked UserRepository instance.
+        password (str): A plain password.
+    """
+    repository.create_user.side_effect = UserEmailConflictError(
+        "This user email already exists."
+    )
+
+    with pytest.raises(
+        UserEmailConflictError,
+        match="This user email already exists.",
+    ):
+        service.register(email="existing@example.com", password=password)
