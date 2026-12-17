@@ -8,6 +8,7 @@ from faker import Faker
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from app.api.routes.auth import get_auth_service
 from app.core.security import create_access_token, get_password_hash
 from app.db.session import SessionLocal, engine, get_db
 from app.main import app
@@ -15,6 +16,8 @@ from app.models.url import URL
 from app.models.user import User
 from app.repositories.user_repository import UserRepository
 from app.services.auth_service import AuthService
+from app.services.email_service import EmailService
+from app.services.email_verification_token_service import EmailVerificationTokenService
 
 
 @pytest.fixture
@@ -73,13 +76,20 @@ def url_factory() -> Callable[[User], URL]:
 
 @pytest.fixture
 def client_with_db(
-    client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
+    client: TestClient,
+    db_session: Session,
+    email_service: MagicMock,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> TestClient:
     """Provide a test client connected to the test database.
+
+    The authentication service uses the real repository and test database,
+    while email delivery is mocked to prevent external API requests.
 
     Args:
         client (TestClient): The test client.
         db_session (Session): Fixture instance for database.
+        email_service (MagicMock): A mocked EmailService instance.
         monkeypatch (pytest.MonkeyPatch): Used to replace short code generation method.
 
     Returns:
@@ -90,7 +100,21 @@ def client_with_db(
         """Yield the test database session."""
         yield db_session
 
+    def override_get_auth_service() -> AuthService:
+        """Provide an authentication service with mocked email delivery."""
+        return AuthService(
+            repository=UserRepository(db_session),
+            email_service=cast(EmailService, email_service),
+            token_service=EmailVerificationTokenService(),
+        )
+
     monkeypatch.setitem(app.dependency_overrides, get_db, override_get_db)
+    monkeypatch.setitem(
+        app.dependency_overrides,
+        get_auth_service,
+        override_get_auth_service,
+    )
+
     return client
 
 
@@ -112,6 +136,7 @@ def user(db_session: Session, password: str) -> User:
         email="user_erty@email.com",
         hashed_password=get_password_hash(password),
         is_active=True,
+        is_email_verified=True,
     )
 
     db_session.add(user)
@@ -133,6 +158,7 @@ def another_user(db_session: Session, password: str) -> User:
         email="user2_erty@email.com",
         hashed_password=get_password_hash(password),
         is_active=True,
+        is_email_verified=True,
     )
 
     db_session.add(user)
@@ -156,13 +182,34 @@ def repository() -> MagicMock:
 
 
 @pytest.fixture
-def service(repository: MagicMock) -> AuthService:
+def email_service() -> MagicMock:
+    """Returns a mocked EmailService instance."""
+    return cast(
+        MagicMock,
+        create_autospec(
+            EmailService,
+            instance=True,
+            spec_set=True,
+        ),
+    )
+
+
+@pytest.fixture
+def service(
+    repository: MagicMock,
+    email_service: MagicMock,
+) -> AuthService:
     """Returns a AuthService with a mocked repository.
 
     Args:
         repository (MagicMock): The mocked UserRepository instance.
+        email_service (MagicMock): The mocked EmailService instance.
     """
-    return AuthService(repository=cast(UserRepository, repository))
+    return AuthService(
+        repository=cast(UserRepository, repository),
+        email_service=cast(EmailService, email_service),
+        token_service=EmailVerificationTokenService(),
+    )
 
 
 @pytest.fixture
@@ -177,6 +224,7 @@ def mock_user(password: str) -> User:
         email="user_by_id@example.com",
         hashed_password=get_password_hash(password),
         is_active=True,
+        is_email_verified=True,
     )
 
 

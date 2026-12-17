@@ -1,6 +1,7 @@
 from pydantic import BaseModel, EmailStr, Field, SecretStr
 
 from app.core.constants import MAXIMUM_PASSWORD_LENGTH, MINIMUM_PASSWORD_LENGTH
+from app.core.enums import EmailLanguage
 
 
 class AuthRequest(BaseModel):
@@ -25,6 +26,7 @@ class UserRegisterRequest(BaseModel):
         min_length=MINIMUM_PASSWORD_LENGTH,
         max_length=MAXIMUM_PASSWORD_LENGTH,
     )
+    preferred_language: EmailLanguage = EmailLanguage.EN
 
 
 class UserRegisterResponse(BaseModel):
@@ -34,3 +36,15 @@ class UserRegisterResponse(BaseModel):
     email: EmailStr
     plan: str
     is_active: bool
+
+
+class VerifyEmailRequest(BaseModel):
+    """Schema for email verification."""
+
+    token: str = Field(min_length=1)
+
+
+class VerifyEmailResponse(BaseModel):
+    """Schema for email verification response."""
+
+    message: str
