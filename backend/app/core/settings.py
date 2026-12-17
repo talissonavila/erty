@@ -45,5 +45,8 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     jwt_access_token_expire_minutes: int = Field(default=30, gt=0)
 
+    resend_api_key: SecretStr | None = None
+    resend_from_email: str | None = None
+
 
 settings = Settings()

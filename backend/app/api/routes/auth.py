@@ -6,8 +6,21 @@ from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.repositories.user_repository import UserEmailConflictError, UserRepository
-from app.schemas.auth import AuthResponse, UserRegisterRequest, UserRegisterResponse
-from app.services.auth_service import AuthService, InvalidCredentialsError
+from app.schemas.auth import (
+    AuthResponse,
+    UserRegisterRequest,
+    UserRegisterResponse,
+    VerifyEmailRequest,
+    VerifyEmailResponse,
+)
+from app.services.auth_service import (
+    AuthService,
+    InvalidCredentialsError,
+    InvalidEmailVerificationTokenError,
+)
+from app.services.email_service import EmailService
+from app.services.email_verification_token_service import EmailVerificationTokenService
+from app.services.resend_provider import ResendProvider
 
 router = APIRouter(prefix="/auth", tags=["authentication"])
 
@@ -22,7 +35,12 @@ def get_auth_service(session: Annotated[Session, Depends(get_db)]) -> AuthServic
         AuthService: Configured AuthService instance.
     """
     repository = UserRepository(session)
-    return AuthService(repository)
+    email_provider = ResendProvider()
+    email_service = EmailService(email_provider)
+    token_service = EmailVerificationTokenService()
+    return AuthService(
+        repository=repository, email_service=email_service, token_service=token_service
+    )
 
 
 @router.post("/login", response_model=AuthResponse, status_code=status.HTTP_200_OK)
@@ -83,6 +101,7 @@ def register(
         user = service.register(
             email=str(user_data.email),
             password=user_data.password.get_secret_value(),
+            preferred_language=user_data.preferred_language,
         )
         return UserRegisterResponse(
             id=user.id,
@@ -94,4 +113,38 @@ def register(
     except UserEmailConflictError as error:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=error.args[0]
+        ) from error
+
+
+@router.post(
+    "/verify-email",
+    response_model=VerifyEmailResponse,
+    status_code=status.HTTP_200_OK,
+)
+def verify_email(
+    verification_data: VerifyEmailRequest,
+    service: Annotated[AuthService, Depends(get_auth_service)],
+) -> VerifyEmailResponse:
+    """Verify a user's email address.
+
+    Args:
+        verification_data (VerifyEmailRequest): Verification token.
+        service (Annotated[AuthService, Depends(get_auth_service)]): Handle
+        email verification.
+
+    Returns:
+        VerifyEmailResponse: Verification confirmation.
+
+    Raises:
+        HTTPException: Raised when the token is invalid or expired.
+    """
+    try:
+        service.verify_email(verification_data.token)
+
+        return VerifyEmailResponse(message="Email successfully verified.")
+
+    except InvalidEmailVerificationTokenError as error:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(error),
         ) from error

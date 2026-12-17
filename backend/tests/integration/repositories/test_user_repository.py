@@ -173,3 +173,40 @@ def test_create_user_propagates_unhandled_integrity_error(
             repository.create_user(user)
 
     assert exc_info.value is error
+
+
+def test_get_by_verification_token_hash(db_session: Session) -> None:
+    """Test that a user can be retrieved by verification token hash.
+
+    Args:
+        db_session (Session): Fixture instance for database.
+    """
+    repository = UserRepository(db_session)
+
+    user = User(
+        email="verification@example.com",
+        hashed_password="hashed_password_example",
+        email_verification_token_hash="a" * 64,
+    )
+    repository.create_user(user)
+
+    retrieved_user = repository.get_by_verification_token_hash("a" * 64)
+
+    assert retrieved_user is not None
+    assert retrieved_user.id == user.id
+    assert retrieved_user.email == user.email
+
+
+def test_get_by_verification_token_hash_returns_none_when_token_does_not_exist(
+    db_session: Session,
+) -> None:
+    """Test that searching for a nonexistent verification token hash returns None.
+
+    Args:
+        db_session (Session): Fixture instance for database.
+    """
+    repository = UserRepository(db_session)
+
+    user = repository.get_by_verification_token_hash("b" * 64)
+
+    assert user is None

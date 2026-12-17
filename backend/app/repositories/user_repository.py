@@ -74,3 +74,15 @@ class UserRepository:
         """
         statement = select(User).where(User.id == user_id)
         return self.session.scalar(statement)
+
+    def get_by_verification_token_hash(self, token_hash: str) -> User | None:
+        """Retrieve a user using the email verification token hash.
+
+        Args:
+            token_hash: SHA-256 hash of the verification token.
+
+        Returns:
+            User | None: User associated with the token, or None.
+        """
+        statement = select(User).where(User.email_verification_token_hash == token_hash)
+        return self.session.scalar(statement)
